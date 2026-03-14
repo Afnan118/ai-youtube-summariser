@@ -40,10 +40,35 @@ export async function POST(req: NextRequest) {
     // 4. Fetch Transcript
     let transcriptItems;
     try {
-      transcriptItems = await YoutubeTranscript.fetchTranscript(videoUrl)
-    } catch (error) {
+      // Use videoId instead of videoUrl for higher reliability
+      // and add a small retry mechanism
+      let lastError: any;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          console.log(`[Summarize] Fetching transcript for ${videoId} (Attempt ${attempt})...`)
+          transcriptItems = await YoutubeTranscript.fetchTranscript(videoId)
+          if (transcriptItems && transcriptItems.length > 0) break;
+        } catch (e: any) {
+          lastError = e;
+          console.warn(`[Summarize] Attempt ${attempt} failed:`, e.message)
+          if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500))
+        }
+      }
+      
+      if (!transcriptItems || transcriptItems.length === 0) {
+        throw lastError || new Error('Transcript is empty')
+      }
+    } catch (error: any) {
       console.error('Transcript error:', error);
-      return NextResponse.json({ error: 'Could not fetch transcript. Make sure the video has captions enabled.' }, { status: 400 })
+      // Give more context if it's a known error type
+      const isCaptionsDisabled = error.message?.toLowerCase().includes('transcript is disabled') || 
+                               error.message?.toLowerCase().includes('could not find transcript')
+      
+      return NextResponse.json({ 
+        error: isCaptionsDisabled 
+          ? 'Could not fetch transcript. Make sure the video has captions enabled.' 
+          : `Transcript error: ${error.message || 'The video service is currently unavailable. Please try again later.'}`
+      }, { status: 400 })
     }
 
     if (!transcriptItems || transcriptItems.length === 0) {
